@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BLE GPS Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-gauges@2.1.7/gauge.min.js"></script>
+  <style>
+    /* スタイル部分は変更なし */
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; margin: 0; padding: 20px; background-color: #f0f2f5; color: #333; }
+    .container { max-width: 600px; margin: 0 auto; background-color: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+    h1 { text-align: center; color: #1a237e; }
+    .button-group { display: flex; gap: 10px; margin-bottom: 20px; }
+    button { flex: 1; padding: 12px; font-size: 16px; font-weight: bold; color: #fff; background-color: #3949ab; border: none; border-radius: 6px; cursor: pointer; transition: background-color 0.3s; }
+    button:disabled { background-color: #9fa8da; cursor: not-allowed; }
+    button:hover:not(:disabled) { background-color: #283593; }
+    #status { text-align: center; font-weight: bold; margin-bottom: 20px; padding: 10px; border-radius: 6px; }
+    .status-disconnected { background-color: #ffebee; color: #c62828; }
+    .status-connected { background-color: #e8f5e9; color: #2e7d32; }
+    .speedometer-container { padding: 10px; margin-bottom: 15px; background-color: #f5f5f5; border-radius: 6px; }
+    #speed-gauge { width: 100% !important; height: auto !important; max-width: 350px; display: block; margin: 0 auto; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+    .card { background-color: #f5f5f5; padding: 15px; border-radius: 6px; }
+    .card h3 { margin-top: 0; margin-bottom: 10px; color: #546e7a; font-size: 14px; border-bottom: 1px solid #ddd; padding-bottom: 5px;}
+    .card p { margin: 0; font-size: 18px; font-weight: bold; text-align: right; }
+    .card .unit { font-size: 14px; font-weight: normal; margin-left: 5px; color: #78909c; }
+    .alert { color: #d32f2f; font-weight: bold; }
+    #wifi-card, #alerts-card { grid-column: 1 / -1; }
+    #recognizedText { font-style: italic; color: #555; }
+
+    /* Modal Styles */
+    .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; overflow: auto; background-color: rgba(0,0,0,0.5); }
+    .modal-content { background-color: #fefefe; margin: 10% auto; padding: 25px; border: 1px solid #888; width: 80%; max-width: 500px; border-radius: 8px; box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+    .modal-content h2 { margin-top: 0; }
+    .modal-buttons { text-align: right; margin-top: 25px; }
+    .modal-buttons button { display: inline-block; width: auto; flex: none; padding: 10px 20px; }
+    #saveSettingsBtn { background-color: #43a047; }
+    #saveSettingsBtn:hover { background-color: #2e7d32; }
+    #cancelSettingsBtn { background-color: #757575; }
+    #cancelSettingsBtn:hover { background-color: #424242; }
+
+    .setting-item { margin-bottom: 20px; }
+    .setting-item label { font-weight: bold; color: #555; font-size: 16px; }
+    p.current-value { margin: 5px 0; color: #777; background-color: #f0f0f0; padding: 5px 8px; border-radius: 4px; font-size: 14px; }
+    p.current-value span { font-weight: bold; color: #333; }
+    .modal-content input { width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+    
+    .gps-value { background-color: #e3f2fd; color: #1565c0; }
+    .gps-value span { color: #0d47a1; }
+
+    .disconnect-btn { background-color: #c62828 !important; }
+    .disconnect-btn:hover:not(:disabled) { background-color: #b71c1c !important; }
+    
+    /* PCでの表示をスマートフォンサイズに最適化するCSS */
+    @media (min-width: 601px) {
+      .container {
+        width: 380px; /* スマートフォンの標準的な幅に設定 */
+        margin: 0 auto;
+      }
+      .modal-content {
+        width: 380px;
+        margin: 10% auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>GPS Dashboard</h1>
+    <div class="button-group">
+      <button id="connectBtn" onclick="connect()">conect</button>
+      <button id="settingsBtn" disabled>setting</button>
+    </div>
+    <div id="status" class="status-disconnected">Not Connected</div>
+    
+    <div class="speedometer-container"><canvas id="speed-gauge"></canvas></div>
+
+    <div style="text-align:center; margin: 20px 0;">
+      <button id="voiceBtn" disabled>Start Voice Recognition</button>
+      <p>Recognized: <span id="recognizedText">--</span></p>
+    </div>
+
+    <div class="grid">
+      <div class="card"><h3>Direction</h3><p><span id="course">--</span>° (<span id="compass">--</span>)</p></div>
+      <div class="card"><h3>Distance from Home</h3><p><span id="distance">--</span><span class="unit">m</span></p></div>
+      <div class="card"><h3>Latitude</h3><p><span id="latitude">--</span></p></div>
+      <div class="card"><h3>Longitude</h3><p><span id="longitude">--</span></p></div>
+      <div class="card" id="wifi-card"><h3>Wi-Fi SSID</h3><p><span id="ssid">--</span></p></div>
+      <div class="card" id="alerts-card"><h3>Alerts</h3><p><span id="alerts">None</span></p></div>
+    </div>
+    
+  </div>
+
+  <div id="settingsModal" class="modal">
+    <div class="modal-content">
+      <h2>Alert Settings</h2>
+
+      <div class="setting-item">
+        <label for="homeLat">Home Latitude</label>
+        <p class="current-value">Setting: <span id="currentHomeLat">--</span></p>
+        <p class="current-value gps-value">Live GPS: <span id="liveGpsLat">N/A</span></p>
+        <input type="number" id="homeLat" step="any" placeholder="Enter new latitude...">
+      </div>
+      
+      <div class="setting-item">
+        <label for="homeLon">Home Longitude</label>
+        <p class="current-value">Setting: <span id="currentHomeLon">--</span></p>
+        <p class="current-value gps-value">Live GPS: <span id="liveGpsLon">N/A</span></p>
+        <input type="number" id="homeLon" step="any" placeholder="Enter new longitude...">
+      </div>
+
+      <div class="setting-item">
+        <label for="maxDist">Max Distance (m)</label>
+        <p class="current-value">Current: <span id="currentMaxDist">--</span></p>
+        <input type="number" id="maxDist" placeholder="Enter new distance...">
+      </div>
+      
+      <div class="setting-item">
+        <label for="maxSpeed">Max Speed (km/h)</label>
+        <p class="current-value">Current: <span id="currentMaxSpeed">--</span></p>
+        <input type="number" id="maxSpeed" placeholder="Enter new max speed...">
+      </div>
+      
+      <div class="setting-item">
+        <label for="targetSsid">Target Wi-Fi SSID</label>
+        <p class="current-value">Current: <span id="currentTargetSsid">--</span></p>
+        <input type="text" id="targetSsid" placeholder="Enter new SSID...">
+      </div>
+
+      <div class="modal-buttons">
+        <button id="cancelSettingsBtn">Cancel</button>
+        <button id="saveSettingsBtn">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const correctPassword = '1245';
+    let device, server, writeCharacteristic, settingsReadCharacteristic, settingsWriteCharacteristic, speedGauge;
+    let currentSettings = {};
+    let latestGpsData = {}; // To store the latest GPS data
+    const decoder = new TextDecoder('utf-8');
+    const encoder = new TextEncoder();
+
+    // Modal elements
+    const settingsBtn = document.getElementById('settingsBtn');
+    const settingsModal = document.getElementById('settingsModal');
+    const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+    const cancelSettingsBtn = document.getElementById('cancelSettingsBtn');
+    const connectBtn = document.getElementById('connectBtn');
+    const maxSpeedInput = document.getElementById('maxSpeed');
+    const targetSsidInput = document.getElementById('targetSsid'); // 新しい入力フィールドを追加
+
+    document.addEventListener('DOMContentLoaded', () => {
+        speedGauge = new RadialGauge({ renderTo: 'speed-gauge', width: 350, height: 350, units: "km/h", minValue: 0, maxValue: 80, majorTicks: ["0", "10", "20", "30", "40", "50", "60", "70", "80"], minorTicks: 2, strokeTicks: true, highlights: [{ "from": 60, "to": 80, "color": "rgba(200, 50, 50, .75)" }], colorPlate: "#fff", borderShadowWidth: 0, borders: false, needleType: "arrow", needleWidth: 3, needleCircleSize: 7, needleCircleOuter: true, needleCircleInner: false, animationDuration: 500, animationRule: "linear" }).draw();
+    });
+
+    async function connect() {
+      try {
+        // デバッグログ追加
+        console.log("Attempting to connect to BLE device...");
+        
+        device = await navigator.bluetooth.requestDevice({ filters: [{ services: [0xfff0] }] });
+        server = await device.gatt.connect();
+        const service = await server.getPrimaryService(0xfff0);
+
+        writeCharacteristic = await service.getCharacteristic('0000fff2-0000-1000-8000-00805f9b34fb');
+        const gpsDataCharacteristic = await service.getCharacteristic('0000fff3-0000-1000-8000-00805f9b34fb');
+        settingsReadCharacteristic = await service.getCharacteristic('0000fff4-0000-1000-8000-00805f9b34fb');
+        settingsWriteCharacteristic = await service.getCharacteristic('0000fff5-0000-1000-8000-00805f9b34fb');
+        
+        updateStatus('Connected, authenticating...', 'connected');
+        const inputPassword = prompt('Enter 4-digit password:');
+        if (inputPassword !== correctPassword) {
+          alert('Incorrect password. Disconnecting...');
+          device.gatt.disconnect();
+          return;
+        }
+
+        updateStatus('Authenticated & Connected', 'connected');
+        document.getElementById('voiceBtn').disabled = false;
+        settingsBtn.disabled = false;
+
+        connectBtn.textContent = 'disconect';
+        connectBtn.onclick = disconnect;
+        connectBtn.classList.add('disconnect-btn');
+
+        await gpsDataCharacteristic.startNotifications();
+        // GPSデータを受信した際に、コンソールにログを出力するよう修正
+        gpsDataCharacteristic.addEventListener('characteristicvaluechanged', handleGpsData);
+        device.addEventListener('gattserverdisconnected', () => {
+            updateStatus('Device Disconnected', 'disconnected');
+            resetUI();
+        });
+
+      } catch (error) {
+        // エラーログの改善
+        console.error('BLE connection failed:', error.message);
+        updateStatus('Connection Failed', 'disconnected');
+        alert(`Connection failed: ${error.message}`);
+      }
+    }
+
+    function disconnect() {
+      if (device && device.gatt.connected) {
+        device.gatt.disconnect();
+      }
+    }
+    
+    // remote3.2.html の変更点
+// ...
+// handleGpsData 関数の修正
+  function handleGpsData(event) {
+    const value = event.target.value;
+    const jsonString = decoder.decode(value);
+    try {
+        // 受信したデータをコンソールに出力して確認
+        console.log("Received data:", jsonString);
+        
+        // Simplified JSONをパース
+        const data = JSON.parse(jsonString);
+        latestGpsData = {
+            latitude: data.lat,
+            longitude: data.lon,
+            speedKmh: data.speed,
+            course: data.course,
+            distanceFromHome: data.dist,
+            currentSsid: data.ssid,
+            geofenceAlert: data.geof,
+            wifiAlert: data.wifi,
+            speedAlert: data.speedAlert
+        };
+        
+        if (speedGauge) speedGauge.value = latestGpsData.speedKmh;
+        document.getElementById('latitude').textContent = latestGpsData.latitude.toFixed(6);
+        document.getElementById('longitude').textContent = latestGpsData.longitude.toFixed(6);
+        // "course"がnullの場合の対応を追加
+        if (latestGpsData.course !== null) {
+            document.getElementById('course').textContent = latestGpsData.course.toFixed(1);
+            document.getElementById('compass').textContent = degreesToCompass(latestGpsData.course);
+        } else {
+            document.getElementById('course').textContent = '--';
+            document.getElementById('compass').textContent = '--';
+        }
+        
+        document.getElementById('distance').textContent = Math.round(latestGpsData.distanceFromHome);
+        const ssidElem = document.getElementById('ssid');
+        ssidElem.textContent = latestGpsData.currentSsid;
+        ssidElem.classList.toggle('alert', latestGpsData.wifiAlert);
+        const alertsElem = document.getElementById('alerts');
+        let alertMessages = [];
+        if (latestGpsData.geofenceAlert) alertMessages.push("Geofence Breach!");
+        if (latestGpsData.wifiAlert) alertMessages.push("Wi-Fi Disconnected!");
+        if (latestGpsData.speedAlert) alertMessages.push("Speed Alert!");
+        if (alertMessages.length > 0) {
+            alertsElem.textContent = alertMessages.join(' ');
+            alertsElem.classList.add('alert');
+        } else {
+            alertsElem.textContent = "None";
+            alertsElem.classList.remove('alert');
+        }
+
+    } catch (e) { 
+        // JSONパースに失敗した場合のエラーログを強化
+        console.error('Failed to parse GPS JSON:', e, 'Raw data:', jsonString); 
+    }
+  }
+// ...
+
+    function degreesToCompass(degrees) {
+        if (isNaN(degrees) || degrees < 0) return '---';
+        const directions = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+        return directions[Math.round(degrees / 45) % 8];
+    }
+    
+    function updateStatus(message, statusClass) {
+        const statusElem = document.getElementById('status');
+        statusElem.textContent = message;
+        statusElem.className = statusClass === 'connected' ? 'status-connected' : 'status-disconnected';
+    }
+
+    function resetUI() {
+        if (speedGauge) speedGauge.value = 0;
+        ['latitude', 'longitude', 'course', 'compass', 'distance', 'ssid'].forEach(id => document.getElementById(id).textContent = '--');
+        document.getElementById('alerts').textContent = 'None';
+        document.getElementById('voiceBtn').disabled = true;
+        settingsBtn.disabled = true;
+        latestGpsData = {};
+
+        connectBtn.textContent = 'conect';
+        connectBtn.onclick = connect;
+        connectBtn.classList.remove('disconnect-btn');
+    }
+
+    // --- Settings Modal Logic ---
+    settingsBtn.addEventListener('click', async () => {
+        if (!settingsReadCharacteristic) return;
+        try {
+            const value = await settingsReadCharacteristic.readValue();
+            const settings = JSON.parse(decoder.decode(value));
+            currentSettings = settings; // Store for later use
+
+            // Populate the "Current Setting" value display
+            document.getElementById('currentHomeLat').textContent = settings.HOME_LAT;
+            document.getElementById('currentHomeLon').textContent = settings.HOME_LON;
+            document.getElementById('currentMaxDist').textContent = settings.MAX_DISTANCE_METERS;
+            document.getElementById('currentMaxSpeed').textContent = settings.MAX_SPEED_KMH;
+            document.getElementById('currentTargetSsid').textContent = settings.TARGET_SSID;
+            
+            // Populate the "Live GPS" value display
+            document.getElementById('liveGpsLat').textContent = latestGpsData.latitude ? latestGpsData.latitude.toFixed(6) : 'N/A';
+            document.getElementById('liveGpsLon').textContent = latestGpsData.longitude ? latestGpsData.longitude.toFixed(6) : 'N/A';
+
+            // Clear input fields for new values
+            document.getElementById('homeLat').value = '';
+            document.getElementById('homeLon').value = '';
+            document.getElementById('maxDist').value = '';
+            document.getElementById('maxSpeed').value = '';
+            document.getElementById('targetSsid').value = '';
+
+            settingsModal.style.display = 'block';
+        } catch(e) {
+            console.error("Failed to read settings:", e);
+            alert("Could not load settings from device.");
+        }
+    });
+
+    cancelSettingsBtn.addEventListener('click', () => {
+        settingsModal.style.display = 'none';
+    });
+
+    saveSettingsBtn.addEventListener('click', async () => {
+        if (!settingsWriteCharacteristic) return;
+
+        const homeLatInput = document.getElementById('homeLat').value;
+        const homeLonInput = document.getElementById('homeLon').value;
+        const maxDistInput = document.getElementById('maxDist').value;
+        const maxSpeedInput = document.getElementById('maxSpeed').value;
+        const targetSsidInput = document.getElementById('targetSsid').value;
+        
+        const newSettings = {
+            // Use new value if provided, otherwise fall back to the current setting
+            HOME_LAT: homeLatInput ? parseFloat(homeLatInput) : currentSettings.HOME_LAT,
+            HOME_LON: homeLonInput ? parseFloat(homeLonInput) : currentSettings.HOME_LON,
+            MAX_DISTANCE_METERS: maxDistInput ? parseInt(maxDistInput, 10) : currentSettings.MAX_DISTANCE_METERS,
+            MAX_SPEED_KMH: maxSpeedInput ? parseFloat(maxSpeedInput) : currentSettings.MAX_SPEED_KMH,
+            TARGET_SSID: targetSsidInput ? targetSsidInput : currentSettings.TARGET_SSID
+        };
+
+        if (isNaN(newSettings.HOME_LAT) || isNaN(newSettings.HOME_LON) || isNaN(newSettings.MAX_DISTANCE_METERS) || isNaN(newSettings.MAX_SPEED_KMH)) {
+            alert("Please enter valid numbers for location and distance.");
+            return;
+        }
+
+        try {
+            const payload = JSON.stringify(newSettings);
+            await settingsWriteCharacteristic.writeValue(encoder.encode(payload));
+            alert("Settings saved successfully!");
+            settingsModal.style.display = 'none';
+        } catch(e) {
+            console.error("Failed to save settings:", e);
+            alert("Failed to save settings to the device.");
+        }
+    });
+
+    // --- Voice Recognition ---
+    const voiceBtn = document.getElementById('voiceBtn');
+    if ('webkitSpeechRecognition' in window) {
+      const recognition = new webkitSpeechRecognition();
+      recognition.lang = 'ja-JP';
+      recognition.onresult = async (event) => {
+        const text = event.results[0][0].transcript;
+        document.getElementById('recognizedText').textContent = text;
+        if (writeCharacteristic) {
+          try {
+            await writeCharacteristic.writeValue(encoder.encode(text));
+            console.log('Sent:', text);
+          } catch (e) { console.error('Write failed:', e); }
+        }
+      };
+      recognition.onstart = () => voiceBtn.textContent = 'Listening...';
+      recognition.onend = () => voiceBtn.textContent = 'Start Voice Recognition';
+      voiceBtn.addEventListener('click', () => recognition.start());
+    } else {
+        voiceBtn.textContent = "Voice Recognition Not Supported";
+    }
+  </script>
+</body>
+</html>
